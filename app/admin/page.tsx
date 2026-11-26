@@ -16,6 +16,7 @@ import {
 } from "@remixicon/react";
 import { formDromdownItems } from "@/data/data";
 import Facturation from "./components/Facturation";
+import { RiWhatsappLine } from "@remixicon/react";
 
 type Booking = {
 	id: string;
@@ -570,6 +571,17 @@ export default function AdminPage() {
 													title="Call"
 												>
 													<RiPhoneLine size={15} />
+												</a>
+												<a
+													href={`https://wa.me/${b.phone.replace(/\s+/g, "").replace("+", "")}?text=${encodeURIComponent(
+														`Bonjour *${b.name}*, nous vous rappelons votre rendez-vous chez Dentora le *${b.preferred_date}*. Pour toute question, appelez-nous. Merci 🦷`,
+													)}`}
+													target="_blank"
+													rel="noopener noreferrer"
+													title="Rappel WhatsApp"
+													className="size-8 rounded-lg bg-green-50 text-green-600 hover:bg-green-100 flex items-center justify-center transition-colors"
+												>
+													<RiWhatsappLine size={15} />
 												</a>
 												<button
 													type="button"
