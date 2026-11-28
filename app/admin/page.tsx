@@ -13,10 +13,12 @@ import {
 	RiPhoneLine,
 	RiStethoscopeLine,
 	RiFileListLine,
+	RiMedicineBottleLine,
 } from "@remixicon/react";
 import { formDromdownItems } from "@/data/data";
 import Facturation from "./components/Facturation";
 import { RiWhatsappLine } from "@remixicon/react";
+import Ordonnances from "./components/Ordonnances";
 
 type Booking = {
 	id: string;
@@ -27,6 +29,7 @@ type Booking = {
 	message: string;
 	status: string;
 	created_at: string;
+	preferred_time: string | null;
 };
 
 const STATUS_STYLES: Record<string, string> = {
@@ -71,6 +74,8 @@ export default function AdminPage() {
 	const [authed, setAuthed] = useState(false);
 	const [checking, setChecking] = useState(true);
 	const isFirstFetch = useRef(true);
+	const [rescheduling, setRescheduling] = useState<Booking | null>(null);
+	const [newDate, setNewDate] = useState("");
 
 	const [showModal, setShowModal] = useState(false);
 	const [newBooking, setNewBooking] = useState({
@@ -81,6 +86,23 @@ export default function AdminPage() {
 		message: "",
 	});
 	const [adding, setAdding] = useState(false);
+
+	const [currentPage, setCurrentPage] = useState(1);
+
+	const [page, setPage] = useState<
+		"dashboard" | "history" | "facturation" | "ordonnances"
+	>("dashboard");
+
+	const [newTime, setNewTime] = useState("");
+	const [modalSlots, setModalSlots] = useState<string[]>([]);
+	const [modalError, setModalError] = useState("");
+	const [resTime, setResTime] = useState("");
+	const [resSlots, setResSlots] = useState<string[]>([]);
+	const [resError, setResError] = useState("");
+
+	useEffect(() => {
+		setCurrentPage(1);
+	}, [filter, search, serviceFilter, dateFilter, page]);
 
 	// Persist login
 	useEffect(() => {
@@ -101,11 +123,38 @@ export default function AdminPage() {
 
 	//booking
 	const addBooking = async () => {
-		if (!newBooking.name || !newBooking.phone) return;
+		setModalError("");
+		if (
+			!newBooking.name ||
+			!newBooking.phone ||
+			!newBooking.preferred_date ||
+			!newTime
+		) {
+			setModalError("Name, phone, date and time are required.");
+			return;
+		}
 		setAdding(true);
-		await supabase
-			.from("bookings")
-			.insert([{ ...newBooking, status: "pending" }]);
+		const { data, error } = await supabase.rpc("admin_book_slot", {
+			p_name: newBooking.name,
+			p_phone: newBooking.phone,
+			p_service: newBooking.service,
+			p_date: newBooking.preferred_date,
+			p_time: newTime,
+			p_message: newBooking.message,
+		});
+		setAdding(false);
+		if (error || !data) {
+			setModalError("Something went wrong. Try again.");
+			return;
+		}
+		if (!data.ok) {
+			setModalError(
+				data.error === "taken"
+					? "This hour was just taken. Pick another."
+					: "Check the name and phone number.",
+			);
+			return;
+		}
 		setNewBooking({
 			name: "",
 			phone: "",
@@ -113,14 +162,9 @@ export default function AdminPage() {
 			preferred_date: "",
 			message: "",
 		});
-		setAdding(false);
+		setNewTime("");
 		setShowModal(false);
 	};
-
-	//facturation
-	const [page, setPage] = useState<"dashboard" | "history" | "facturation">(
-		"dashboard",
-	);
 
 	// Realtime + initial fetch
 	useEffect(() => {
@@ -146,6 +190,29 @@ export default function AdminPage() {
 		};
 	}, [authed]);
 
+	//timeslots booking
+	useEffect(() => {
+		if (!showModal || !newBooking.preferred_date) {
+			setModalSlots([]);
+			return;
+		}
+		setNewTime("");
+		supabase
+			.rpc("get_free_slots", { p_date: newBooking.preferred_date })
+			.then(({ data }) => setModalSlots((data as string[]) || []));
+	}, [showModal, newBooking.preferred_date]);
+
+	useEffect(() => {
+		if (!rescheduling || !newDate) {
+			setResSlots([]);
+			return;
+		}
+		setResTime("");
+		supabase
+			.rpc("get_free_slots", { p_date: newDate })
+			.then(({ data }) => setResSlots((data as string[]) || []));
+	}, [rescheduling, newDate]);
+
 	const updateStatus = async (id: string, status: string) => {
 		await supabase.from("bookings").update({ status }).eq("id", id);
 		setBookings((prev) =>
@@ -156,6 +223,39 @@ export default function AdminPage() {
 	const deleteBooking = async (id: string) => {
 		await supabase.from("bookings").delete().eq("id", id);
 		setBookings((prev) => prev.filter((b) => b.id !== id));
+	};
+
+	const reschedule = async () => {
+		if (!rescheduling || !newDate || !resTime) return;
+		setResError("");
+		const { data, error } = await supabase.rpc("reschedule_booking", {
+			p_id: String(rescheduling.id),
+			p_date: newDate,
+			p_time: resTime,
+		});
+		if (error || !data?.ok) {
+			setResError(
+				data?.error === "taken"
+					? "This hour was just taken. Pick another."
+					: "Something went wrong. Try again.",
+			);
+			return;
+		}
+		setBookings((prev) =>
+			prev.map((b) =>
+				b.id === rescheduling.id
+					? {
+							...b,
+							preferred_date: newDate,
+							preferred_time: resTime,
+							status: "confirmed",
+						}
+					: b,
+			),
+		);
+		setRescheduling(null);
+		setNewDate("");
+		setResTime("");
 	};
 
 	const exportCSV = () => {
@@ -215,7 +315,23 @@ export default function AdminPage() {
 			(b) =>
 				b.name.toLowerCase().includes(search.toLowerCase()) ||
 				b.phone.includes(search),
-		);
+		)
+		.sort((a, b) => {
+			const dir = page === "history" ? -1 : 1;
+			return (
+				dir *
+				((a.preferred_date || "").localeCompare(b.preferred_date || "") ||
+					(a.preferred_time || "").localeCompare(b.preferred_time || ""))
+			);
+		});
+
+	const PAGE_SIZE = 8;
+	const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+	const safePage = Math.min(currentPage, totalPages);
+	const pageRows = filtered.slice(
+		(safePage - 1) * PAGE_SIZE,
+		safePage * PAGE_SIZE,
+	);
 
 	const services = [...new Set(bookings.map((b) => b.service).filter(Boolean))];
 
@@ -317,6 +433,17 @@ export default function AdminPage() {
 					>
 						<RiFileListLine size={18} /> Facturation
 					</button>
+					<button
+						type="button"
+						onClick={() => setPage("ordonnances")}
+						className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium text-sm transition-colors ${
+							page === "ordonnances"
+								? "bg-primary-500/10 text-primary-400"
+								: "text-gray-400 hover:text-white hover:bg-white/5"
+						}`}
+					>
+						<RiMedicineBottleLine size={18} /> Ordonnances
+					</button>
 				</nav>
 				<button
 					type="button"
@@ -330,6 +457,17 @@ export default function AdminPage() {
 					<RiTimeLine size={18} /> History
 				</button>
 				<div className="px-4 py-6 border-t border-white/10">
+					<div className="flex items-center gap-3 px-3 pb-4">
+						<div className="size-9 rounded-full bg-primary-500 text-white flex items-center justify-center text-sm font-bold">
+							A
+						</div>
+						<div>
+							<p className="text-white text-sm font-medium leading-tight">
+								Admin
+							</p>
+							<p className="text-gray-500 text-xs">Dentora</p>
+						</div>
+					</div>
 					<button
 						type="button"
 						onClick={() => {
@@ -346,50 +484,105 @@ export default function AdminPage() {
 			{/* Main */}
 			<main className="ml-60 flex-1 p-8">
 				<div className="mb-8">
-					<div className="flex items-center justify-between mb-8">
-						<div>
-							<div className="flex items-center gap-3">
-								{page === "history" && (
-									<button
-										type="button"
-										onClick={() => setPage("dashboard")}
-										className="flex items-center gap-2 text-sm text-gray-500 hover:text-gray-900 transition-colors"
-									>
-										← Back
-									</button>
-								)}
-								<h1 className="text-2xl font-bold text-gray-900">
-									{page === "history" ? "History" : "Dashboard"}
-								</h1>
-								{newCount > 0 && (
-									<button
-										type="button"
-										onClick={() => setNewCount(0)}
-										className="bg-red-500 text-white text-xs font-bold px-2.5 py-1 rounded-full animate-pulse"
-									>
-										+{newCount} new
-									</button>
-								)}
+					{page !== "facturation" && page !== "ordonnances" && (
+						<div className="flex items-center justify-between mb-8">
+							<div>
+								<div className="flex items-center gap-3">
+									{page === "history" && (
+										<button
+											type="button"
+											onClick={() => setPage("dashboard")}
+											className="flex items-center gap-2 text-sm text-gray-500 hover:text-gray-900 transition-colors"
+										>
+											← Back
+										</button>
+									)}
+									<h1 className="text-2xl font-bold text-gray-900">
+										{page === "history" ? "History" : "Dashboard"}
+									</h1>
+									{newCount > 0 && (
+										<button
+											type="button"
+											onClick={() => setNewCount(0)}
+											className="bg-red-500 text-white text-xs font-bold px-2.5 py-1 rounded-full animate-pulse"
+										>
+											+{newCount} new
+										</button>
+									)}
+								</div>
 							</div>
-							<p className="text-gray-500 text-sm mt-1">
-								{new Date().toLocaleDateString("en-US", {
-									weekday: "long",
-									day: "numeric",
-									month: "long",
-									year: "numeric",
-								})}
-							</p>
+							{page === "dashboard" && (
+								<button
+									type="button"
+									onClick={() => setShowModal(true)}
+									className="bg-primary-500 hover:bg-primary-600 text-white px-5 py-2.5 rounded-xl text-sm font-semibold transition-colors"
+								>
+									+ New Booking
+								</button>
+							)}
+							{rescheduling && (
+								<div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center px-4">
+									<div className="bg-white rounded-2xl p-8 w-full max-w-sm space-y-4 shadow-xl">
+										<div className="flex items-center justify-between">
+											<h2 className="text-lg font-bold">Change date</h2>
+											<button
+												type="button"
+												onClick={() => setRescheduling(null)}
+												className="text-gray-400 hover:text-gray-600"
+											>
+												<RiCloseLine size={22} />
+											</button>
+										</div>
+										<p className="text-sm text-gray-500">
+											{rescheduling.name} · currently{" "}
+											{rescheduling.preferred_date || "no date"}
+										</p>
+										<input
+											type="date"
+											value={newDate}
+											min={new Date().toLocaleDateString("en-CA")}
+											onChange={(e) => setNewDate(e.target.value)}
+											className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary-400"
+										/>
+										{newDate &&
+											(resSlots.length === 0 ? (
+												<p className="text-sm text-gray-500">
+													No free slot on this day.
+												</p>
+											) : (
+												<div className="grid grid-cols-4 gap-2">
+													{resSlots.map((s) => (
+														<button
+															key={s}
+															type="button"
+															onClick={() => setResTime(s)}
+															className={`py-1.5 rounded-lg text-sm font-medium border transition-colors ${
+																resTime === s
+																	? "bg-primary-500 text-white border-primary-500"
+																	: "border-gray-200 text-gray-700 hover:border-primary-400"
+															}`}
+														>
+															{s}
+														</button>
+													))}
+												</div>
+											))}
+										{resError && (
+											<p className="text-red-500 text-sm">{resError}</p>
+										)}
+										<button
+											type="button"
+											onClick={reschedule}
+											disabled={!resTime}
+											className="w-full bg-primary-500 hover:bg-primary-600 text-white font-semibold py-3 rounded-xl transition-colors disabled:opacity-60"
+										>
+											Save new date and time
+										</button>
+									</div>
+								</div>
+							)}
 						</div>
-						{page === "dashboard" && (
-							<button
-								type="button"
-								onClick={() => setShowModal(true)}
-								className="bg-primary-500 hover:bg-primary-600 text-white px-5 py-2.5 rounded-xl text-sm font-semibold transition-colors"
-							>
-								+ New Booking
-							</button>
-						)}
-					</div>
+					)}
 					<p className="text-gray-500 text-sm mt-1">
 						{new Date().toLocaleDateString("en-US", {
 							weekday: "long",
@@ -402,44 +595,62 @@ export default function AdminPage() {
 
 				{page === "facturation" ? (
 					<Facturation />
+				) : page === "ordonnances" ? (
+					<Ordonnances />
 				) : (
 					<>
 						{/* Stats */}
-						<div className="grid grid-cols-4 gap-4 mb-8">
+						<div className="bg-white rounded-2xl border border-gray-100 p-6 mb-8 grid grid-cols-4 divide-x divide-gray-100">
 							{[
 								{
 									label: "Total Bookings",
 									value: counts.total,
-									color: "text-gray-900",
-									bg: "bg-white",
+									icon: RiCalendarCheckLine,
+									color: "text-primary-600",
+									bg: "bg-primary-100",
 								},
 								{
 									label: "Pending",
 									value: counts.pending,
+									icon: RiTimeLine,
 									color: "text-amber-600",
-									bg: "bg-amber-50",
+									bg: "bg-amber-100",
 								},
 								{
 									label: "Confirmed",
 									value: counts.confirmed,
+									icon: RiCheckLine,
 									color: "text-emerald-600",
-									bg: "bg-emerald-50",
+									bg: "bg-emerald-100",
 								},
 								{
 									label: "Cancelled",
 									value: counts.cancelled,
+									icon: RiCloseLine,
 									color: "text-red-500",
-									bg: "bg-red-50",
+									bg: "bg-red-100",
 								},
-							].map((s) => (
-								<div
-									key={s.label}
-									className={`${s.bg} rounded-2xl p-5 border border-gray-100`}
-								>
-									<p className={`text-3xl font-bold ${s.color}`}>{s.value}</p>
-									<p className="text-gray-500 text-sm mt-1">{s.label}</p>
-								</div>
-							))}
+							].map((s) => {
+								const Icon = s.icon;
+								return (
+									<div
+										key={s.label}
+										className="flex items-center gap-4 px-6 first:pl-0 last:pr-0"
+									>
+										<div
+											className={`size-12 rounded-full ${s.bg} ${s.color} flex items-center justify-center`}
+										>
+											<Icon size={22} />
+										</div>
+										<div>
+											<p className="text-xs text-gray-400">{s.label}</p>
+											<p className="text-2xl font-bold text-gray-900">
+												{s.value}
+											</p>
+										</div>
+									</div>
+								);
+							})}
 						</div>
 
 						{/* Bookings */}
@@ -515,99 +726,189 @@ export default function AdminPage() {
 									No bookings found.
 								</p>
 							) : (
-								<div className="divide-y divide-gray-50">
-									{filtered.map((b) => (
-										<div
-											key={b.id}
-											className="flex items-center gap-4 px-6 py-4 hover:bg-gray-50/60 transition-colors"
-										>
-											<div
-												className={`size-10 rounded-full ${avatarColor(b.name)} flex items-center justify-center text-white text-sm font-bold shrink-0`}
+								<>
+									<div className="overflow-x-auto">
+										<table className="w-full text-sm">
+											<thead>
+												<tr className="text-left text-xs text-gray-400 border-b border-gray-100">
+													<th className="px-6 py-3 font-medium">Patient</th>
+													<th className="px-3 py-3 font-medium">Phone</th>
+													<th className="px-3 py-3 font-medium">Service</th>
+													<th className="px-3 py-3 font-medium">Date</th>
+													<th className="px-3 py-3 font-medium">Time</th>
+													<th className="px-3 py-3 font-medium">Status</th>
+													<th className="px-6 py-3 font-medium text-right">
+														Actions
+													</th>
+												</tr>
+											</thead>
+											<tbody className="divide-y divide-gray-50">
+												{pageRows.map((b) => (
+													<tr
+														key={b.id}
+														className="hover:bg-gray-50/60 transition-colors"
+													>
+														<td className="px-6 py-3">
+															<div className="flex items-center gap-3">
+																<div
+																	className={`size-9 rounded-full ${avatarColor(b.name)} flex items-center justify-center text-white text-xs font-bold shrink-0`}
+																>
+																	{getInitials(b.name)}
+																</div>
+																<div className="min-w-0">
+																	<p className="font-semibold text-gray-900 truncate">
+																		{b.name}
+																	</p>
+																	{b.message && (
+																		<p className="text-xs text-gray-400 truncate max-w-[200px] italic">
+																			"{b.message}"
+																		</p>
+																	)}
+																</div>
+															</div>
+														</td>
+														<td className="px-3 py-3 text-gray-600 whitespace-nowrap">
+															{b.phone}
+														</td>
+														<td className="px-3 py-3 text-gray-600">
+															{b.service || "—"}
+														</td>
+														<td className="px-3 py-3 text-gray-600 whitespace-nowrap">
+															{b.preferred_date || "—"}
+														</td>
+														<td className="px-3 py-3 text-gray-600 whitespace-nowrap">
+															{b.preferred_time || "—"}
+														</td>
+														<td className="px-3 py-3">
+															<span
+																className={`px-3 py-1 rounded-full text-xs font-semibold capitalize ${STATUS_STYLES[b.status]}`}
+															>
+																{b.status}
+															</span>
+														</td>
+														<td className="px-6 py-3">
+															<div className="flex items-center justify-end gap-1">
+																<a
+																	href={`tel:${b.phone}`}
+																	title="Call"
+																	className="size-8 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 flex items-center justify-center transition-colors"
+																>
+																	<RiPhoneLine size={15} />
+																</a>
+																<a
+																	href={`https://wa.me/${b.phone.replace(/\s+/g, "").replace("+", "")}?text=${encodeURIComponent(
+																		`Bonjour *${b.name}*, nous vous rappelons votre rendez-vous chez Dentora le *${b.preferred_date}*${b.preferred_time ? ` à *${b.preferred_time}*` : ""}. Pour toute question, appelez-nous. Merci 🦷`,
+																	)}`}
+																	target="_blank"
+																	rel="noopener noreferrer"
+																	title="Rappel WhatsApp"
+																	className="size-8 rounded-lg bg-green-50 text-green-600 hover:bg-green-100 flex items-center justify-center transition-colors"
+																>
+																	<RiWhatsappLine size={15} />
+																</a>
+																{b.status === "pending" && (
+																	<button
+																		type="button"
+																		onClick={() =>
+																			updateStatus(b.id, "confirmed")
+																		}
+																		title="Confirm"
+																		className="size-8 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 flex items-center justify-center transition-colors"
+																	>
+																		<RiCheckLine size={15} />
+																	</button>
+																)}
+
+																{b.status !== "cancelled" && (
+																	<button
+																		type="button"
+																		onClick={() =>
+																			updateStatus(b.id, "cancelled")
+																		}
+																		title="Cancel"
+																		className="size-8 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 flex items-center justify-center transition-colors"
+																	>
+																		<RiCloseLine size={15} />
+																	</button>
+																)}
+
+																{b.status === "cancelled" && (
+																	<>
+																		<button
+																			type="button"
+																			onClick={() =>
+																				updateStatus(b.id, "confirmed")
+																			}
+																			className="px-3 h-8 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 text-xs font-medium transition-colors"
+																		>
+																			Reconfirm
+																		</button>
+																		<button
+																			type="button"
+																			onClick={() => {
+																				setRescheduling(b);
+																				setNewDate(b.preferred_date || "");
+																			}}
+																			className="px-3 h-8 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 text-xs font-medium transition-colors"
+																		>
+																			Reschedule
+																		</button>
+																	</>
+																)}
+																<button
+																	type="button"
+																	onClick={() => deleteBooking(b.id)}
+																	title="Delete"
+																	className="size-8 rounded-lg bg-red-50 text-red-500 hover:bg-red-100 flex items-center justify-center transition-colors"
+																>
+																	<RiDeleteBinLine size={15} />
+																</button>
+															</div>
+														</td>
+													</tr>
+												))}
+											</tbody>
+										</table>
+									</div>
+
+									<div className="flex items-center justify-between px-6 py-4 border-t border-gray-100 text-xs text-gray-400">
+										<span>
+											Showing {(safePage - 1) * PAGE_SIZE + 1} to{" "}
+											{Math.min(safePage * PAGE_SIZE, filtered.length)} of{" "}
+											{filtered.length} bookings
+										</span>
+										<div className="flex items-center gap-1">
+											<button
+												type="button"
+												disabled={safePage === 1}
+												onClick={() => setCurrentPage(safePage - 1)}
+												className="size-8 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-40"
 											>
-												{getInitials(b.name)}
-											</div>
-											<div className="flex-1 min-w-0">
-												<p className="font-semibold text-gray-900 truncate">
-													{b.name}
-												</p>
-												<div className="flex items-center gap-3 mt-0.5 flex-wrap">
-													<span className="flex items-center gap-1 text-xs text-gray-500">
-														<RiPhoneLine size={12} /> {b.phone}
-													</span>
-													{b.service && (
-														<span className="flex items-center gap-1 text-xs text-gray-500">
-															<RiStethoscopeLine size={12} /> {b.service}
-														</span>
-													)}
-													{b.preferred_date && (
-														<span className="flex items-center gap-1 text-xs text-gray-500">
-															<RiCalendarCheckLine size={12} />{" "}
-															{b.preferred_date}
-														</span>
-													)}
-												</div>
-												{b.message && (
-													<p className="text-xs text-gray-400 mt-1 truncate italic">
-														"{b.message}"
-													</p>
-												)}
-											</div>
-											<div className="hidden lg:flex items-center gap-1 text-xs text-gray-400 shrink-0">
-												<RiTimeLine size={12} />
-												{new Date(b.created_at).toLocaleDateString("fr-MA", {
-													day: "numeric",
-													month: "short",
-												})}
-											</div>
-											<span
-												className={`px-3 py-1 rounded-full text-xs font-semibold capitalize shrink-0 ${STATUS_STYLES[b.status]}`}
+												‹
+											</button>
+											{Array.from({ length: totalPages }, (_, i) => i + 1).map(
+												(n) => (
+													<button
+														key={n}
+														type="button"
+														onClick={() => setCurrentPage(n)}
+														className={`size-8 rounded-lg font-medium ${n === safePage ? "bg-primary-500 text-white" : "border border-gray-200 text-gray-500 hover:bg-gray-50"}`}
+													>
+														{n}
+													</button>
+												),
+											)}
+											<button
+												type="button"
+												disabled={safePage === totalPages}
+												onClick={() => setCurrentPage(safePage + 1)}
+												className="size-8 rounded-lg border border-gray-200 hover:bg-gray-50 disabled:opacity-40"
 											>
-												{b.status}
-											</span>
-											<div className="flex items-center gap-1 shrink-0">
-												<a
-													href={`tel:${b.phone}`}
-													className="size-8 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 flex items-center justify-center transition-colors"
-													title="Call"
-												>
-													<RiPhoneLine size={15} />
-												</a>
-												<a
-													href={`https://wa.me/${b.phone.replace(/\s+/g, "").replace("+", "")}?text=${encodeURIComponent(
-														`Bonjour *${b.name}*, nous vous rappelons votre rendez-vous chez Dentora le *${b.preferred_date}*. Pour toute question, appelez-nous. Merci 🦷`,
-													)}`}
-													target="_blank"
-													rel="noopener noreferrer"
-													title="Rappel WhatsApp"
-													className="size-8 rounded-lg bg-green-50 text-green-600 hover:bg-green-100 flex items-center justify-center transition-colors"
-												>
-													<RiWhatsappLine size={15} />
-												</a>
-												<button
-													type="button"
-													onClick={() => updateStatus(b.id, "confirmed")}
-													className="size-8 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 flex items-center justify-center transition-colors"
-												>
-													<RiCheckLine size={15} />
-												</button>
-												<button
-													type="button"
-													onClick={() => updateStatus(b.id, "cancelled")}
-													className="size-8 rounded-lg bg-amber-50 text-amber-600 hover:bg-amber-100 flex items-center justify-center transition-colors"
-												>
-													<RiCloseLine size={15} />
-												</button>
-												<button
-													type="button"
-													onClick={() => deleteBooking(b.id)}
-													className="size-8 rounded-lg bg-red-50 text-red-500 hover:bg-red-100 flex items-center justify-center transition-colors"
-												>
-													<RiDeleteBinLine size={15} />
-												</button>
-											</div>
+												›
+											</button>
 										</div>
-									))}
-								</div>
+									</div>
+								</>
 							)}
 						</div>
 					</>
@@ -670,10 +971,11 @@ export default function AdminPage() {
 							</select>
 						</div>
 						<div className="space-y-1">
-							<label className="text-sm font-medium">Preferred Date</label>
+							<label className="text-sm font-medium">Date *</label>
 							<input
 								type="date"
 								value={newBooking.preferred_date}
+								min={new Date().toLocaleDateString("en-CA")}
 								onChange={(e) =>
 									setNewBooking({
 										...newBooking,
@@ -683,6 +985,33 @@ export default function AdminPage() {
 								className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary-400"
 							/>
 						</div>
+						{newBooking.preferred_date && (
+							<div className="space-y-1">
+								<label className="text-sm font-medium">Time *</label>
+								{modalSlots.length === 0 ? (
+									<p className="text-sm text-gray-500">
+										No free slot on this day.
+									</p>
+								) : (
+									<div className="grid grid-cols-5 gap-2">
+										{modalSlots.map((s) => (
+											<button
+												key={s}
+												type="button"
+												onClick={() => setNewTime(s)}
+												className={`py-1.5 rounded-lg text-sm font-medium border transition-colors ${
+													newTime === s
+														? "bg-primary-500 text-white border-primary-500"
+														: "border-gray-200 text-gray-700 hover:border-primary-400"
+												}`}
+											>
+												{s}
+											</button>
+										))}
+									</div>
+								)}
+							</div>
+						)}
 						<div className="space-y-1">
 							<label className="text-sm font-medium">Notes</label>
 							<textarea
@@ -695,6 +1024,7 @@ export default function AdminPage() {
 								className="w-full border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-primary-400 resize-none"
 							/>
 						</div>
+						{modalError && <p className="text-red-500 text-sm">{modalError}</p>}
 						<button
 							type="button"
 							onClick={addBooking}

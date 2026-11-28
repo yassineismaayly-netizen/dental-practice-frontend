@@ -6,7 +6,12 @@ import {
 	RiPrinterLine,
 	RiDeleteBinLine,
 	RiCheckLine,
+	RiFileListLine,
+	RiTimeLine,
+	RiMoneyDollarCircleLine,
 } from "@remixicon/react";
+import StatsCard from "./StatsCard";
+import Pagination from "./Pagination";
 
 type FactureItem = { service: string; prix: number };
 
@@ -47,6 +52,12 @@ export default function Facturation() {
 	const [items, setItems] = useState<FactureItem[]>([
 		{ service: "Cosmetic Dentistry", prix: 1500 },
 	]);
+
+	const PAGE_SIZE = 8;
+	const [currentPage, setCurrentPage] = useState(1);
+	const totalPages = Math.max(1, Math.ceil(factures.length / PAGE_SIZE));
+	const safePage = Math.min(currentPage, totalPages);
+	const rows = factures.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
 	const fetchFactures = async () => {
 		setLoading(true);
@@ -228,42 +239,38 @@ export default function Facturation() {
 			</div>
 
 			{/* Stats */}
-			<div className="grid grid-cols-4 gap-4 mb-8">
-				{[
+			<StatsCard
+				items={[
 					{
 						label: "Total Factures",
 						value: counts.total,
-						color: "text-gray-900",
-						bg: "bg-white",
+						icon: RiFileListLine,
+						color: "text-primary-600",
+						bg: "bg-primary-100",
 					},
 					{
 						label: "Payées",
 						value: counts.paid,
+						icon: RiCheckLine,
 						color: "text-emerald-600",
-						bg: "bg-emerald-50",
+						bg: "bg-emerald-100",
 					},
 					{
 						label: "En attente",
 						value: counts.unpaid,
+						icon: RiTimeLine,
 						color: "text-amber-600",
-						bg: "bg-amber-50",
+						bg: "bg-amber-100",
 					},
 					{
 						label: "Montant Total",
 						value: `${counts.totalAmount.toLocaleString()} MAD`,
+						icon: RiMoneyDollarCircleLine,
 						color: "text-primary-600",
-						bg: "bg-primary-50",
+						bg: "bg-primary-100",
 					},
-				].map((s) => (
-					<div
-						key={s.label}
-						className={`${s.bg} rounded-2xl p-5 border border-gray-100`}
-					>
-						<p className={`text-2xl font-bold ${s.color}`}>{s.value}</p>
-						<p className="text-gray-500 text-sm mt-1">{s.label}</p>
-					</div>
-				))}
-			</div>
+				]}
+			/>
 
 			{/* Liste */}
 			<div className="bg-white rounded-2xl border border-gray-100 overflow-hidden">
@@ -272,63 +279,97 @@ export default function Facturation() {
 				) : factures.length === 0 ? (
 					<p className="text-center text-gray-400 py-20">Aucune facture.</p>
 				) : (
-					<div className="divide-y divide-gray-50">
-						{factures.map((f) => (
-							<div
-								key={f.id}
-								className="flex items-center gap-4 px-6 py-4 hover:bg-gray-50/60 transition-colors"
-							>
-								<div className="flex-1 min-w-0">
-									<p className="font-semibold text-gray-900">
-										{f.patient_name}
-									</p>
-									<p className="text-xs text-gray-500 mt-0.5">
-										{f.phone} • {f.service}
-									</p>
-									<p className="text-xs text-gray-400 mt-0.5">
-										{new Date(f.created_at).toLocaleDateString("fr-MA")} • N°{" "}
-										{f.id.slice(0, 8).toUpperCase()}
-									</p>
-								</div>
-								<p className="font-bold text-gray-900 shrink-0">
-									{f.amount.toLocaleString()} MAD
-								</p>
-								<span
-									className={`px-3 py-1 rounded-full text-xs font-semibold shrink-0 ${f.status === "paid" ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}
-								>
-									{f.status === "paid" ? "Payé" : "En attente"}
-								</span>
-								<div className="flex items-center gap-1 shrink-0">
-									<button
-										type="button"
-										onClick={() => printFacture(f)}
-										title="Imprimer"
-										className="size-8 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 flex items-center justify-center transition-colors"
-									>
-										<RiPrinterLine size={15} />
-									</button>
-									{f.status === "unpaid" && (
-										<button
-											type="button"
-											onClick={() => markPaid(f.id)}
-											title="Marquer payé"
-											className="size-8 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 flex items-center justify-center transition-colors"
+					<>
+						<div className="overflow-x-auto">
+							<table className="w-full text-sm">
+								<thead>
+									<tr className="text-left text-xs text-gray-400 border-b border-gray-100">
+										<th className="px-6 py-3 font-medium">Patient</th>
+										<th className="px-3 py-3 font-medium">N°</th>
+										<th className="px-3 py-3 font-medium">Services</th>
+										<th className="px-3 py-3 font-medium">Date</th>
+										<th className="px-3 py-3 font-medium">Montant</th>
+										<th className="px-3 py-3 font-medium">Statut</th>
+										<th className="px-6 py-3 font-medium text-right">
+											Actions
+										</th>
+									</tr>
+								</thead>
+								<tbody className="divide-y divide-gray-50">
+									{rows.map((f) => (
+										<tr
+											key={f.id}
+											className="hover:bg-gray-50/60 transition-colors"
 										>
-											<RiCheckLine size={15} />
-										</button>
-									)}
-									<button
-										type="button"
-										onClick={() => deleteFacture(f.id)}
-										title="Supprimer"
-										className="size-8 rounded-lg bg-red-50 text-red-500 hover:bg-red-100 flex items-center justify-center transition-colors"
-									>
-										<RiDeleteBinLine size={15} />
-									</button>
-								</div>
-							</div>
-						))}
-					</div>
+											<td className="px-6 py-3">
+												<p className="font-semibold text-gray-900">
+													{f.patient_name}
+												</p>
+												<p className="text-xs text-gray-400">{f.phone}</p>
+											</td>
+											<td className="px-3 py-3 text-gray-600 whitespace-nowrap">
+												{f.id.slice(0, 8).toUpperCase()}
+											</td>
+											<td className="px-3 py-3 text-gray-600">
+												<div className="max-w-[260px] truncate">
+													{f.service}
+												</div>
+											</td>
+											<td className="px-3 py-3 text-gray-600 whitespace-nowrap">
+												{new Date(f.created_at).toLocaleDateString("fr-MA")}
+											</td>
+											<td className="px-3 py-3 font-bold text-gray-900 whitespace-nowrap">
+												{f.amount.toLocaleString()} MAD
+											</td>
+											<td className="px-3 py-3">
+												<span
+													className={`px-3 py-1 rounded-full text-xs font-semibold ${f.status === "paid" ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}
+												>
+													{f.status === "paid" ? "Payé" : "En attente"}
+												</span>
+											</td>
+											<td className="px-6 py-3">
+												<div className="flex items-center justify-end gap-1">
+													<button
+														type="button"
+														onClick={() => printFacture(f)}
+														title="Imprimer"
+														className="size-8 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 flex items-center justify-center transition-colors"
+													>
+														<RiPrinterLine size={15} />
+													</button>
+													{f.status === "unpaid" && (
+														<button
+															type="button"
+															onClick={() => markPaid(f.id)}
+															title="Marquer payé"
+															className="size-8 rounded-lg bg-emerald-50 text-emerald-600 hover:bg-emerald-100 flex items-center justify-center transition-colors"
+														>
+															<RiCheckLine size={15} />
+														</button>
+													)}
+													<button
+														type="button"
+														onClick={() => deleteFacture(f.id)}
+														title="Supprimer"
+														className="size-8 rounded-lg bg-red-50 text-red-500 hover:bg-red-100 flex items-center justify-center transition-colors"
+													>
+														<RiDeleteBinLine size={15} />
+													</button>
+												</div>
+											</td>
+										</tr>
+									))}
+								</tbody>
+							</table>
+						</div>
+						<Pagination
+							total={factures.length}
+							pageSize={PAGE_SIZE}
+							current={safePage}
+							onChange={setCurrentPage}
+						/>
+					</>
 				)}
 			</div>
 

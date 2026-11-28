@@ -1,13 +1,13 @@
 "use client";
 import { contactListItems, formDromdownItems, faqItems } from "@/data/data";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { RiArrowDownSLine } from "@remixicon/react";
 import { supabase } from "@/lib/supabase";
 
 export default function Contact() {
   const [openFaq, setOpenFaq] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
-  const [success, setSuccess] = useState(false);
+  
   const [form, setForm] = useState({
     name: "",
     phone: "",
@@ -20,16 +20,67 @@ export default function Contact() {
     setForm({ ...form, [e.target.name]: e.target.value });
   };
 
+  const [success, setSuccess] = useState("");
+  const [slots, setSlots] = useState<string[]>([]);
+  const [loadingSlots, setLoadingSlots] = useState(false);
+  const [time, setTime] = useState("");
+  const [error, setError] = useState("");
+
   const handleSubmit = async () => {
-    if (!form.name || !form.phone) return;
-    setLoading(true);
-    const { error } = await supabase.from("bookings").insert([{ ...form, status: "pending" }]);
-    setLoading(false);
-    if (!error) {
-      setSuccess(true);
-      setForm({ name: "", phone: "", service: "", preferred_date: "", message: "" });
-    }
-  };
+  setError("");
+  setSuccess("");
+  if (!form.name || !form.phone || !form.preferred_date || !time) {
+    setError("Please fill in your name, phone, date and choose a time.");
+    return;
+  }
+  setLoading(true);
+  const { data, error: rpcError } = await supabase.rpc("book_slot", {
+    p_name: form.name,
+    p_phone: form.phone,
+    p_service: form.service,
+    p_date: form.preferred_date,
+    p_time: time,
+    p_message: form.message,
+  });
+  setLoading(false);
+
+  if (rpcError || !data) {
+    setError("Something went wrong. Please try again or call us.");
+    return;
+  }
+  if (data.ok) {
+    setSuccess(`✅ Appointment confirmed for ${form.preferred_date} at ${time}.`);
+    setForm({ name: "", phone: "", service: "", preferred_date: "", message: "" });
+    setTime("");
+    setSlots([]);
+    return;
+  }
+  if (data.error === "taken") {
+    setError("Sorry, this time was just taken. Please choose another one.");
+    setTime("");
+    const { data: fresh } = await supabase.rpc("get_free_slots", { p_date: form.preferred_date });
+    setSlots((fresh as string[]) || []);
+  } else if (data.error === "limit") {
+    setError("You already have the maximum of upcoming appointments. Please call us to change them.");
+  } else {
+    setError("Please check your name and phone number.");
+  }
+};
+
+  useEffect(() => {
+  if (!form.preferred_date) {
+    setSlots([]);
+    return;
+  }
+  setLoadingSlots(true);
+  setTime("");
+  supabase.rpc("get_free_slots", { p_date: form.preferred_date }).then(({ data }) => {
+    setSlots((data as string[]) || []);
+    setLoadingSlots(false);
+  });
+}, [form.preferred_date]);
+
+  
 
   return (
     <>
@@ -78,10 +129,11 @@ export default function Contact() {
             <h2 className="card-title">Book an Appointment</h2>
 
             {success && (
-              <div className="bg-green-100 text-green-700 px-4 py-3 rounded-lg text-sm font-medium">
-                ✅ Demande envoyée ! Nous vous contacterons bientôt.
-              </div>
-            )}
+  <div className="bg-green-100 text-green-700 px-4 py-3 rounded-lg text-sm font-medium">{success}</div>
+)}
+{error && (
+  <div className="bg-red-100 text-red-700 px-4 py-3 rounded-lg text-sm font-medium">{error}</div>
+)}
 
             <div className="grid sm:grid-cols-2 gap-4">
               <div className="space-y-1">
@@ -109,15 +161,46 @@ export default function Contact() {
             </div>
 
             <div className="space-y-1">
-              <label className="text-sm font-medium">Preferred Date</label>
-              <input
-                type="date"
-                name="preferred_date"
-                value={form.preferred_date}
-                onChange={handleChange}
-                className="w-full border border-primary-200 rounded-lg px-4 py-3 bg-white focus:ring-2 focus:ring-primary-400"
-              />
-            </div>
+  <label className="text-sm font-medium">Date *</label>
+  <input
+    type="date"
+    name="preferred_date"
+    value={form.preferred_date}
+    onChange={handleChange}
+    min={new Date().toLocaleDateString("en-CA")}
+    max={new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toLocaleDateString("en-CA")}
+    suppressHydrationWarning
+    className="w-full border border-primary-200 rounded-lg px-4 py-3 bg-white focus:ring-2 focus:ring-primary-400"
+  />
+</div>
+
+{form.preferred_date && (
+  <div className="space-y-2">
+    <label className="text-sm font-medium">Time *</label>
+    {loadingSlots ? (
+      <p className="text-sm text-gray-400">Loading...</p>
+    ) : slots.length === 0 ? (
+      <p className="text-sm text-gray-500">No free slot on this day. Please choose another date.</p>
+    ) : (
+      <div className="grid grid-cols-4 gap-2">
+        {slots.map((s) => (
+          <button
+            key={s}
+            type="button"
+            onClick={() => setTime(s)}
+            className={`py-2 rounded-lg text-sm font-medium border transition-colors ${
+              time === s
+                ? "bg-primary-500 text-white border-primary-500"
+                : "bg-white border-primary-200 text-gray-700 hover:border-primary-400"
+            }`}
+          >
+            {s}
+          </button>
+        ))}
+      </div>
+    )}
+  </div>
+)}
 
             <div className="space-y-1">
               <label className="text-sm font-medium">Service</label>
