@@ -38,8 +38,6 @@ const STATUS_STYLES: Record<string, string> = {
 	cancelled: "bg-red-100 text-red-600",
 };
 
-const ADMIN_PASSWORD = "dentora2024";
-
 function getInitials(name: string) {
 	return name
 		.split(" ")
@@ -69,7 +67,7 @@ export default function AdminPage() {
 	const [serviceFilter, setServiceFilter] = useState("all");
 	const [dateFilter, setDateFilter] = useState("");
 	const [password, setPassword] = useState("");
-	const [wrongPw, setWrongPw] = useState(false);
+
 	const [newCount, setNewCount] = useState(0);
 	const [authed, setAuthed] = useState(false);
 	const [checking, setChecking] = useState(true);
@@ -99,16 +97,13 @@ export default function AdminPage() {
 	const [resTime, setResTime] = useState("");
 	const [resSlots, setResSlots] = useState<string[]>([]);
 	const [resError, setResError] = useState("");
+	const [email, setEmail] = useState("");
+	const [loginError, setLoginError] = useState("");
+	const [loggingIn, setLoggingIn] = useState(false);
 
 	useEffect(() => {
 		setCurrentPage(1);
 	}, [filter, search, serviceFilter, dateFilter, page]);
-
-	// Persist login
-	useEffect(() => {
-		if (localStorage.getItem("dentora_admin") === "true") setAuthed(true);
-		setChecking(false);
-	}, []);
 
 	const fetchBookings = async () => {
 		setLoading(true);
@@ -225,6 +220,17 @@ export default function AdminPage() {
 		setBookings((prev) => prev.filter((b) => b.id !== id));
 	};
 
+	useEffect(() => {
+		supabase.auth.getSession().then(({ data }) => {
+			setAuthed(!!data.session);
+			setChecking(false);
+		});
+		const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+			setAuthed(!!session);
+		});
+		return () => sub.subscription.unsubscribe();
+	}, []);
+
 	const reschedule = async () => {
 		if (!rescheduling || !newDate || !resTime) return;
 		setResError("");
@@ -287,12 +293,15 @@ export default function AdminPage() {
 		URL.revokeObjectURL(url);
 	};
 
-	const handleLogin = () => {
-		if (password === ADMIN_PASSWORD) {
-			setAuthed(true);
-			localStorage.setItem("dentora_admin", "true");
-			setWrongPw(false);
-		} else setWrongPw(true);
+	const handleLogin = async () => {
+		setLoginError("");
+		setLoggingIn(true);
+		const { error } = await supabase.auth.signInWithPassword({
+			email,
+			password,
+		});
+		setLoggingIn(false);
+		if (error) setLoginError("Incorrect email or password");
 	};
 
 	const today = new Date().toISOString().slice(0, 10);
@@ -372,25 +381,34 @@ export default function AdminPage() {
 							Enter your password to access the dashboard
 						</p>
 						<input
+							type="email"
+							placeholder="Email"
+							value={email}
+							onChange={(e) => {
+								setEmail(e.target.value);
+								setLoginError("");
+							}}
+							className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:border-primary-500 transition-colors"
+						/>
+						<input
 							type="password"
 							placeholder="Password"
 							value={password}
 							onChange={(e) => {
 								setPassword(e.target.value);
-								setWrongPw(false);
+								setLoginError("");
 							}}
 							onKeyDown={(e) => e.key === "Enter" && handleLogin()}
 							className="w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:border-primary-500 transition-colors"
 						/>
-						{wrongPw && (
-							<p className="text-red-400 text-sm">Incorrect password</p>
-						)}
+						{loginError && <p className="text-red-400 text-sm">{loginError}</p>}
 						<button
 							type="button"
 							onClick={handleLogin}
-							className="w-full bg-primary-500 hover:bg-primary-600 text-white font-semibold py-3 rounded-xl transition-colors"
+							disabled={loggingIn}
+							className="w-full bg-primary-500 hover:bg-primary-600 text-white font-semibold py-3 rounded-xl transition-colors disabled:opacity-60"
 						>
-							Sign in
+							{loggingIn ? "Signing in..." : "Sign in"}
 						</button>
 					</div>
 				</div>
@@ -470,10 +488,7 @@ export default function AdminPage() {
 					</div>
 					<button
 						type="button"
-						onClick={() => {
-							setAuthed(false);
-							localStorage.removeItem("dentora_admin");
-						}}
+						onClick={() => supabase.auth.signOut()}
 						className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-gray-400 hover:text-red-400 hover:bg-red-400/5 text-sm transition-colors"
 					>
 						<RiLogoutBoxLine size={18} /> Logout
