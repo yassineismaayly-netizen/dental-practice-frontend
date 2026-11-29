@@ -36,6 +36,15 @@ const SERVICES_PRIX: Record<string, number> = {
 	"Dental Crowns & Bridges": 2500,
 };
 
+const esc = (s: string) =>
+	(s || "").replace(
+		/[&<>"']/g,
+		(c) =>
+			({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+				c
+			] as string,
+	);
+
 export default function Facturation() {
 	const [factures, setFactures] = useState<Facture[]>([]);
 	const [loading, setLoading] = useState(true);
@@ -130,7 +139,7 @@ export default function Facturation() {
 		win.document.write(`
       <html>
         <head>
-          <title>Facture - ${f.patient_name}</title>
+          <title>Facture - ${esc(f.patient_name)}</title>
           <style>
             body { font-family: Arial, sans-serif; padding: 40px; color: #333; }
             .header { display: flex; justify-content: space-between; margin-bottom: 40px; }
@@ -166,7 +175,7 @@ export default function Facturation() {
               <div class="label">Patient</div>
               <div class="value">${f.patient_name}</div>
               <div class="label" style="margin-top:8px">Téléphone</div>
-              <div class="value">${f.phone}</div>
+              <div class="value">${esc(f.phone)}</div>
             </div>
             <div>
               <div class="label">Statut</div>
@@ -186,7 +195,7 @@ export default function Facturation() {
 								.map(
 									(item) => `
                 <tr>
-                  <td>${item.service}</td>
+                  <td>${esc(item.service)}</td>
                   <td style="text-align:right">${item.prix.toLocaleString()} MAD</td>
                 </tr>
               `,
@@ -199,7 +208,7 @@ export default function Facturation() {
             </tbody>
           </table>
 
-          ${f.notes ? `<p><strong>Notes :</strong> ${f.notes}</p>` : ""}
+          ${f.notes ? `<p><strong>Notes :</strong> ${esc(f.notes)}</p>` : ""}
 
           <div class="footer">
             Dentora — Cabinet Dentaire • Merci de votre confiance

@@ -264,6 +264,12 @@ export default function AdminPage() {
 		setResTime("");
 	};
 
+	const csvCell = (v: unknown) => {
+		let s = String(v ?? "").replace(/\r?\n/g, " ");
+		if (/^[=+\-@\t\r]/.test(s) && !/^\+?[\d\s]+$/.test(s)) s = `'${s}`;
+		return `"${s.replace(/"/g, '""')}"`;
+	};
+
 	const exportCSV = () => {
 		const headers = [
 			"Name",
@@ -283,8 +289,8 @@ export default function AdminPage() {
 			b.status,
 			new Date(b.created_at).toLocaleDateString("fr-MA"),
 		]);
-		const csv = [headers, ...rows].map((r) => r.join(",")).join("\n");
-		const blob = new Blob([csv], { type: "text/csv" });
+		const csv = [headers, ...rows].map((r) => r.map(csvCell).join(","))
+		const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
 		const url = URL.createObjectURL(blob);
 		const a = document.createElement("a");
 		a.href = url;
